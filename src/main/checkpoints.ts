@@ -3924,13 +3924,13 @@ export class Checkpoints {
         if (lines.length !== wanted.length + 1) throw new Error('the answer is not complete')
         // Without a file or folder it can be gone, or be a nested repository, which git may call missing too. Only the
         // tree tells. A nested repository never comes off, so nothing may wait for it.
-        const others = new Map<string, typeof wanted>()
+        const unnamed = new Map<string, typeof wanted>()
         wanted.forEach((w, i) => {
           const entry = /^([0-9a-f]{40,64}) (blob|tree) /.exec(lines[i]!)
           if (entry) w.version.oid = entry[2] === 'tree' ? 'dir' : entry[1]!
-          else others.set(w.sha, [...(others.get(w.sha) ?? []), w])
+          else unnamed.set(w.sha, [...(unnamed.get(w.sha) ?? []), w])
         })
-        for (const [sha, list] of others) {
+        for (const [sha, list] of unnamed) {
           const tree = await this.lookupTree(store, sha, list.map((w) => w.path))
           for (const w of list) {
             const kind = tree.get(w.path)!.kind
