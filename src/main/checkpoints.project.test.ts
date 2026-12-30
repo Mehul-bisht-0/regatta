@@ -2,7 +2,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
@@ -224,8 +224,26 @@ describe('a rename that changes only the capitals', () => {
     const { c, cwd, turn } = setup({ first: 'old' })
     linkSync(join(cwd, 'first'), join(cwd, 'second'))
     const one = await turn(cwd, 'one', { first: 'new' })
-    const kept = (await c.rollback(one)).files.filter((f) => f.note.includes('capitals'))
-    expect(kept).toEqual([])
+    const result = await c.rollback(one)
+    expect(result.verified).toBe(true)
+    expect(said(result)).toEqual({ first: 'rewound', second: 'rewound' })
+    expect(result.files.filter((f) => f.note.includes('capitals'))).toEqual([])
+    expect([read(cwd, 'first'), read(cwd, 'second')]).toEqual(['old', 'old'])
+  })
+
+  it('restores a link whose target has another basename', async () => {
+    const { c, cwd } = setup({ target: 'old' })
+    symlinkSync('target', join(cwd, 'leaf'))
+    await c.stepStart('pane-one', 'fake', cwd, 'one')
+    rmSync(join(cwd, 'leaf'))
+    symlinkSync('other', join(cwd, 'leaf'))
+    await c.stepEnd('pane-one')
+    const one = c.list('pane-one').find((s) => s.label === 'one')!.id
+
+    const result = await c.rollback(one)
+    expect(result.verified).toBe(true)
+    expect(said(result)).toEqual({ leaf: 'rewound' })
+    expect(readlinkSync(join(cwd, 'leaf'))).toBe('target')
   })
 })
 
@@ -292,7 +310,9 @@ describe('a later step exchanges a file and a folder', () => {
     await c.rollback(one)
     renameSync(join(cwd, 'page'), join(cwd, 'saved'))
     put(cwd, { 'page/draft': 'mine' })
-    expect((await c.redo(one)).verified).toBe(false)
+    const first = await c.redo(one)
+    expect(first.verified).toBe(false)
+    expect(first.summary).toContain('Move page away and put the file back, then use Retry')
     expect(c.project(cwd)[0]!.partialDirection).toBe('redo')
     renameSync(join(cwd, 'page'), join(cwd, 'notes'))
     // The folder is away, the file is not back yet.
@@ -301,6 +321,21 @@ describe('a later step exchanges a file and a folder', () => {
     renameSync(join(cwd, 'saved'), join(cwd, 'page'))
     await c.redo(one)
     expect([read(cwd, 'page'), read(cwd, 'notes/draft')]).toEqual(['new', 'mine'])
+  })
+
+  it('says to put the file back when a folder stands where a rollback must write it', async () => {
+    const { c, cwd, turn } = setup({ page: 'old' })
+    const one = await turn(cwd, 'one', { page: 'new' })
+    renameSync(join(cwd, 'page'), join(cwd, 'saved'))
+    put(cwd, { 'page/draft': 'mine' })
+
+    const first = await c.rollback(one)
+    expect(first.verified).toBe(false)
+    expect(first.summary).toContain('Move page away and put the file back, then use Retry')
+    rmSync(join(cwd, 'page'), { recursive: true })
+    renameSync(join(cwd, 'saved'), join(cwd, 'page'))
+    expect((await c.rollback(one)).verified).toBe(true)
+    expect(read(cwd, 'page')).toBe('old')
   })
 })
 

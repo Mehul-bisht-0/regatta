@@ -4404,6 +4404,8 @@ export class Checkpoints {
       // Kept because of something the user can move away: Retry finishes these.
       const held = new Set<string>()
       const heldBack = new Map<string, string>()
+      // Files the step left behind and a folder replaced: moving the folder away is not enough, the file must be back too.
+      const fileBack = new Set<string>()
       const holdBack = (path: string, why: string): void => void heldBack.set(path, `${path} ${why.replace('not touched: ', '')}`)
       mkdirSync(tmpDir, { recursive: true })
       let n = 0
@@ -4506,6 +4508,7 @@ export class Checkpoints {
           // call the file underneath it restored. Let the user move it and try again.
           if (to.kind === 'file' || to.kind === 'symlink') {
             held.add(f.path)
+            if (from.kind !== 'absent') fileBack.add(f.path)
             holdBack(f.path, 'was not restored: a folder is in the way')
           }
           continue
@@ -4821,7 +4824,12 @@ export class Checkpoints {
       if (busy.size > 0) summary += ` (${busy.size} open in a program; close it, then use Retry)`
       const texts = [...heldBack.values()]
       if (texts.length > 3) texts.splice(3, texts.length, `${texts.length - 3} more like this`)
-      const stays = texts.length > 0 ? `${texts.join('; ')}. Move ${heldBack.size === 1 ? [...heldBack.keys()][0] : 'them'} away` : ''
+      const putBack = heldBack.size > 0 && [...heldBack.keys()].every((path) => fileBack.has(path))
+        ? heldBack.size === 1
+          ? ' and put the file back'
+          : ' and put the files back'
+        : ''
+      const stays = texts.length > 0 ? `${texts.join('; ')}. Move ${heldBack.size === 1 ? [...heldBack.keys()][0] : 'them'} away${putBack}` : ''
       if (stays) summary += ` (${stays}, then use Retry)`
       if (!saved) summary += ' (the history could not be saved; Regatta tries again after the next step)'
       const result: RollbackResult = { stepId: step.id, files: results, verified: !partialNow && waits.length === 0 && saved, summary, direction: dir }
