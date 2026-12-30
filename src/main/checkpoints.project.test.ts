@@ -2,7 +2,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
@@ -189,6 +189,118 @@ describe('an earlier step after a restart', () => {
     saveAsOld(cwd, base)
     expect((await start(base).c.redo(two)).verified).toBe(true)
     expect(read(cwd, 'page')).toBe('3')
+  })
+})
+
+describe('a rename that changes only the capitals', () => {
+  it('keeps a file another agent renamed after its creation', async () => {
+    const { c, cwd, base, turn } = setup({ keep: 'here' })
+    execFileSync('git', ['init', '-q'], { cwd })
+    if (!existsSync(join(cwd, 'KEEP'))) return
+    const one = await turn(cwd, 'one', { readme: 'new' })
+    await c.stepStart('two', 'claude', cwd, 'rename')
+    renameSync(join(cwd, 'readme'), join(cwd, 'README'))
+    await c.stepEnd('two')
+
+    const again = start(base).c
+    expect((await again.preview(one)).files[0]).toMatchObject({ action: 'kept', note: expect.stringContaining('capitals') })
+    expect((await again.rollback(one)).files[0]!.action).toBe('kept')
+    expect(readdirSync(cwd)).toContain('README')
+    expect(read(cwd, 'README')).toBe('new')
+  })
+
+  it('does not redo a deletion through a renamed folder', async () => {
+    const { c, cwd, turn } = setup({ 'lib/thing': 'mine', keep: 'here' })
+    if (!existsSync(join(cwd, 'LIB'))) return
+    const one = await turn(cwd, 'one', { 'lib/thing': null })
+    await c.rollback(one)
+    renameSync(join(cwd, 'lib'), join(cwd, 'LIB'))
+    expect((await c.redo(one)).files[0]!.action).toBe('kept')
+    expect(read(cwd, 'LIB/thing')).toBe('mine')
+    expect(c.project(cwd)[0]!.rolledBack).toBe(true)
+  })
+
+  it('takes a file that has a second name for the one that it is', async () => {
+    const { c, cwd, turn } = setup({ first: 'old' })
+    linkSync(join(cwd, 'first'), join(cwd, 'second'))
+    const one = await turn(cwd, 'one', { first: 'new' })
+    const kept = (await c.rollback(one)).files.filter((f) => f.note.includes('capitals'))
+    expect(kept).toEqual([])
+  })
+})
+
+describe('a later step exchanges a file and a folder', () => {
+  it.each(['lib', 'lib/a'])('keeps Retry for %s in both directions after a restart', async (path) => {
+    for (const redo of [false, true]) {
+      const { c, base, cwd, turn } = setup({ [path]: 'old', page: 'old' })
+      execFileSync('git', ['init', '-q'], { cwd })
+      const one = await turn(cwd, 'one', { [path]: 'one', page: 'one' })
+      if (redo) await c.rollback(one)
+      await c.stepStart('second', 'codex', cwd, 'two')
+      rmSync(join(cwd, 'lib'), { recursive: true })
+      const other = path === 'lib' ? 'lib/a' : 'lib'
+      put(cwd, { [other]: 'two' })
+      await c.stepEnd('second')
+      const two = c.list('second')[0]!.id
+
+      const result = redo ? await c.redo(one) : await c.rollback(one)
+      expect(said(result)).toEqual({ [path]: `${LATER}: two`, page: redo ? 'restored' : 'rewound' })
+      expect(read(cwd, other)).toBe('two')
+      const again = start(base).c
+      expect(again.list('pane-one')[0]).toMatchObject(redo ? { partialDirection: 'redo' } : { waiting: 1 })
+      await again.rollback(two)
+      expect((redo ? await again.redo(one) : await again.rollback(one)).verified).toBe(true)
+      expect(read(cwd, path)).toBe(redo ? 'one' : 'old')
+    }
+  })
+
+  it.each([
+    { redo: false, old: 'old', more: true }, { redo: true, old: 'old', more: true },
+    { redo: true, old: 'old', more: false }, { redo: false, old: 'bin\0ary', more: true }, { redo: true, old: 'bin\0ary', more: true }
+  ])('does not wait for a nested git repository at the name of a file %j', async ({ redo, old, more }) => {
+    const { c, base, cwd, turn } = setup({ lib: old, page: 'old' })
+    const one = await turn(cwd, 'one', { lib: `${old} one`, ...(more ? { page: 'one' } : {}) })
+    if (redo) await c.rollback(one)
+    await c.stepStart('second', 'codex', cwd, 'two')
+    rmSync(join(cwd, 'lib'))
+    put(cwd, { 'lib/a': 'two' })
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: join(cwd, 'lib') })
+    git('init', '-q')
+    git('add', 'a')
+    git('commit', '-qm', 'a')
+    await c.stepEnd('second')
+    expect(c.list('second')[0]!.files.map((f) => f.path)).toEqual(['lib'])
+
+    const again = start(base).c
+    const first = redo ? await again.redo(one) : await again.rollback(one)
+    expect(said(first)).toEqual({ lib: 'not touched: a folder is in the way', ...(more ? { page: redo ? 'restored' : 'rewound' } : {}) })
+    expect(first.verified).toBe(false)
+    renameSync(join(cwd, 'lib'), join(cwd, 'moved'))
+    // The file is gone and belongs to nobody, so it is left as it is, and there is nothing to retry.
+    const last = redo ? await again.redo(one) : await again.rollback(one)
+    expect(last.files.find((f) => f.path === 'lib')).toMatchObject({ action: 'kept' })
+    expect(last.files.find((f) => f.path === 'lib')!.later).toBeUndefined()
+    expect(existsSync(join(cwd, 'lib'))).toBe(false)
+    expect(start(base).c.list('pane-one')[0]!.partial).toBeFalsy()
+    expect(again.project(cwd).find((s) => s.id === one)!.waitsFor).toBeUndefined()
+    expect([read(cwd, 'page'), read(cwd, 'moved/a')]).toEqual([more && redo ? 'one' : 'old', 'two'])
+  })
+
+  it('keeps a redo available when the user put a folder at the name of an edited file', async () => {
+    const { c, cwd, turn } = setup({ page: 'old' })
+    const one = await turn(cwd, 'one', { page: 'new' })
+    await c.rollback(one)
+    renameSync(join(cwd, 'page'), join(cwd, 'saved'))
+    put(cwd, { 'page/draft': 'mine' })
+    expect((await c.redo(one)).verified).toBe(false)
+    expect(c.project(cwd)[0]!.partialDirection).toBe('redo')
+    renameSync(join(cwd, 'page'), join(cwd, 'notes'))
+    // The folder is away, the file is not back yet.
+    await c.redo(one)
+    expect(c.project(cwd)[0]!.partialDirection).toBe('redo')
+    renameSync(join(cwd, 'saved'), join(cwd, 'page'))
+    await c.redo(one)
+    expect([read(cwd, 'page'), read(cwd, 'notes/draft')]).toEqual(['new', 'mine'])
   })
 })
 
@@ -690,6 +802,22 @@ describe('a redo', () => {
     expect([read(cwd, 'page'), read(cwd, 'style')]).toEqual(['2', '2'])
     expect(step('one').rolledBack).toBe(false)
     expect(step('one').partial).toBeUndefined()
+  })
+
+  it('does not report an edit after a partial redo as restored on Retry', async () => {
+    const { cwd, base, c, turn } = setup({ page: 'old', style: 'old' })
+    execFileSync('git', ['init', '-q'], { cwd })
+    const one = await turn(cwd, 'one', { page: 'new', style: 'new' })
+    await c.rollback(one)
+    const two = await turn(cwd, 'two', { style: 'later' })
+    expect(said(await c.redo(one))).toEqual({ page: 'restored', style: `${LATER}: two` })
+    put(cwd, { page: 'mine' })
+    const again = start(base).c
+    await again.rollback(two)
+    const retry = await again.redo(one)
+    expect(said(retry)).toEqual({ page: 'it changed after the redo', style: 'restored' })
+    expect(retry.summary).toContain('Restored 1 of 2 files')
+    expect([read(cwd, 'page'), read(cwd, 'style')]).toEqual(['mine', 'new'])
   })
 
   it('that left a file to a later step can be taken back', async () => {
