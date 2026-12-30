@@ -4786,8 +4786,9 @@ export class Checkpoints {
         }
       } else if (!partialNow && doneNow.length === 0 && toRedo.size > 0) {
         // Nothing came back, so it is still rolled back, and the redo can follow when what is in the way is gone.
-        // A try before this one can have asked for Retry, which has nothing left to do.
-        if (waits.length === 0) {
+        // A try before this one can have asked for Retry. That stays, unless a nested repository took the place of the
+        // file: then nothing will bring it back.
+        if (waits.length === 0 && [...toRedo].every((path) => others.get(path)!.some((v) => v.oid === 'gitlink'))) {
           delete step.partial
           delete step.partialDirection
         }
