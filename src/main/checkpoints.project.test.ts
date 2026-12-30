@@ -254,9 +254,12 @@ describe('a later step exchanges a file and a folder', () => {
     }
   })
 
-  it.each([false, true])('does not wait for a nested git repository at the name of a file (redo: %s)', async (redo) => {
-    const { c, base, cwd, turn } = setup({ lib: 'old', page: 'old' })
-    const one = await turn(cwd, 'one', { lib: 'one', page: 'one' })
+  it.each([
+    { redo: false, old: 'old', more: true }, { redo: true, old: 'old', more: true },
+    { redo: true, old: 'old', more: false }, { redo: false, old: 'bin\0ary', more: true }, { redo: true, old: 'bin\0ary', more: true }
+  ])('does not wait for a nested git repository at the name of a file %j', async ({ redo, old, more }) => {
+    const { c, base, cwd, turn } = setup({ lib: old, page: 'old' })
+    const one = await turn(cwd, 'one', { lib: `${old} one`, ...(more ? { page: 'one' } : {}) })
     if (redo) await c.rollback(one)
     await c.stepStart('second', 'codex', cwd, 'two')
     rmSync(join(cwd, 'lib'))
@@ -270,15 +273,17 @@ describe('a later step exchanges a file and a folder', () => {
 
     const again = start(base).c
     const first = redo ? await again.redo(one) : await again.rollback(one)
-    expect(said(first)).toEqual({ lib: 'not touched: a folder is in the way', page: redo ? 'restored' : 'rewound' })
+    expect(said(first)).toEqual({ lib: 'not touched: a folder is in the way', ...(more ? { page: redo ? 'restored' : 'rewound' } : {}) })
     expect(first.verified).toBe(false)
     renameSync(join(cwd, 'lib'), join(cwd, 'moved'))
+    // The file is gone and belongs to nobody, so it is left as it is, and there is nothing to retry.
     const last = redo ? await again.redo(one) : await again.rollback(one)
     expect(last.files.find((f) => f.path === 'lib')).toMatchObject({ action: 'kept' })
     expect(last.files.find((f) => f.path === 'lib')!.later).toBeUndefined()
-    expect(last.verified).toBe(true)
-    expect(again.list('pane-one')[0]!.partial).toBeFalsy()
-    expect([read(cwd, 'page'), read(cwd, 'moved/a')]).toEqual([redo ? 'one' : 'old', 'two'])
+    expect(existsSync(join(cwd, 'lib'))).toBe(false)
+    expect(start(base).c.list('pane-one')[0]!.partial).toBeFalsy()
+    expect(again.project(cwd).find((s) => s.id === one)!.waitsFor).toBeUndefined()
+    expect([read(cwd, 'page'), read(cwd, 'moved/a')]).toEqual([more && redo ? 'one' : 'old', 'two'])
   })
 
   it('keeps a redo available when the user put a folder at the name of an edited file', async () => {

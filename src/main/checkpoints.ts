@@ -3899,7 +3899,7 @@ export class Checkpoints {
     const names = this.folderNames()
     const folder = names(ctx.root)
     const found = new Map<string, OtherVersion[]>(files.map((f) => [f.path, []]))
-    const asked = new Map<string, { object: string; there: boolean; version: OtherVersion }[]>()
+    const asked = new Map<string, { sha: string; path: string; version: OtherVersion }[]>()
     const others = [...this.allSteps.values()].filter((s) => s.id !== step.id && s.end && related(names(s.cwd), folder))
     for (const other of others.sort(newestFirst)) {
       const later = dir === 'rollback' ? isLater(other, step) : isAfterRollback(other, step)
@@ -3913,20 +3913,31 @@ export class Checkpoints {
         // git takes one name per line. A name with a line break in it cannot be asked, so it counts as the later step's.
         if (f.path.includes('\n')) continue
         if (!asked.has(other.shadowDir)) asked.set(other.shadowDir, [])
-        asked.get(other.shadowDir)!.push({ object: `${undone ? other.start : other.end}:${f.path}`, there: (undone ? f.removed : f.added) > 0, version })
+        asked.get(other.shadowDir)!.push({ sha: undone ? other.start : other.end!, path: f.path, version })
       }
     }
     for (const [shadowDir, wanted] of asked) {
       try {
-        const input = wanted.map((w) => `${w.object}\n`).join('')
-        const lines = (await this.gitText(this.ctxFor(ctx.root, shadowDir, ctx.base), ['cat-file', '--batch-check'], { input })).split('\n')
+        const store = this.ctxFor(ctx.root, shadowDir, ctx.base)
+        const input = wanted.map((w) => `${w.sha}:${w.path}\n`).join('')
+        const lines = (await this.gitText(store, ['cat-file', '--batch-check'], { input })).split('\n')
         if (lines.length !== wanted.length + 1) throw new Error('the answer is not complete')
+        // Without a file or folder it can be gone, or be a nested repository, which git may call missing too. Only the
+        // tree tells. A nested repository never comes off, so nothing may wait for it.
+        const others = new Map<string, typeof wanted>()
         wanted.forEach((w, i) => {
           const entry = /^([0-9a-f]{40,64}) (blob|tree) /.exec(lines[i]!)
-          // A nested repository is no file or folder of the store, and an older git calls it missing. Its line in the
-          // step tells it from a file that is gone. Such a version never comes off, so nothing may wait for it.
-          w.version.oid = entry?.[2] === 'tree' ? 'dir' : entry?.[1] ?? (w.there ? 'gitlink' : null)
+          if (entry) w.version.oid = entry[2] === 'tree' ? 'dir' : entry[1]!
+          else others.set(w.sha, [...(others.get(w.sha) ?? []), w])
         })
+        for (const [sha, list] of others) {
+          const tree = await this.lookupTree(store, sha, list.map((w) => w.path))
+          for (const w of list) {
+            const kind = tree.get(w.path)!.kind
+            if (kind === 'absent') w.version.oid = null
+            else if (kind === 'gitlink') w.version.oid = kind
+          }
+        }
       } catch (err) {
         // Not known is not "nobody": the files these steps changed stay.
         this.log(`Could not read what other steps left in ${shadowDir}`, err)
@@ -4335,7 +4346,9 @@ export class Checkpoints {
         for (const f of earlierRedo) {
           const g = this.gate(root, base, f.path)
           const target = previous.get(f.path)!
-          const same = g.ok ? entryMatches(await this.describeCurrent(ctx, g), target) : g.absent && target.kind === 'absent'
+          const cur = g.ok ? await this.describeCurrent(ctx, g) : null
+          // As when it was read back after the redo: a folder that held only a nested repository is not made again.
+          const same = cur ? entryMatches(cur, target) || (target.kind === 'dir' && cur.kind === 'absent') : !g.ok && g.absent && target.kind === 'absent'
           if (same) note(f, 'restored', '')
           else note(f, 'kept', g.ok ? 'it changed after the redo' : `not touched: ${g.reason}`)
         }
@@ -4773,6 +4786,11 @@ export class Checkpoints {
         }
       } else if (!partialNow && doneNow.length === 0 && toRedo.size > 0) {
         // Nothing came back, so it is still rolled back, and the redo can follow when what is in the way is gone.
+        // A try before this one can have asked for Retry, which has nothing left to do.
+        if (waits.length === 0) {
+          delete step.partial
+          delete step.partialDirection
+        }
       } else if (partialNow || waits.length > 0) {
         step.rolledBack = true
         step.partial = true
