@@ -1275,6 +1275,19 @@ describe('an answer without Enter to a question of the agent', () => {
     expect(manager.lastPrompt(id)).toBe('then this')
   })
 
+  it('stays out of a prompt typed before the screen catches up', async () => {
+    const { manager, steps, id, gate, written, goesOn } = await asked()
+    gate.resolve()
+    manager.write(id, 'y')
+    for (const key of 'write plain-clock.txt') manager.write(id, key)
+    await vi.waitUntil(() => written().join('') === 'ywrite plain-clock.txt')
+
+    await goesOn()
+    manager.write(id, '\r')
+    expect(manager.lastPrompt(id)).toBe('write plain-clock.txt')
+    expect(steps.relabel.mock.calls).toEqual([[id, 'write plain-clock.txt']])
+  })
+
   it('of several letters gives the step its name when Enter sends it', async () => {
     const { manager, steps, id, gate, written } = await asked()
     gate.resolve()
