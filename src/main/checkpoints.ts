@@ -45,7 +45,7 @@ import {
 } from 'node:fs'
 import { lstat as lstatAsync, realpath as realpathAsync, rm, stat as statAsync } from 'node:fs/promises'
 import { availableParallelism, constants as osConstants, homedir, setPriority } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { withoutRepoRouting } from './env'
 import { leftOutFiles } from '../shared/checkpoints'
 import type { CheckpointStep, HeldFiles, RollbackFile, RollbackResult, SkippedItem, StepFile } from '../shared/checkpoints'
@@ -550,6 +550,13 @@ function isInside(parent: string, child: string): boolean {
  */
 function onDisk(path: string): string {
   return realpathSync.native(path)
+}
+
+/** Whether an entry has this spelling on disk. The folder above it may be opened by another one. */
+function spelledSo(dir: string, name: string, link: boolean): boolean {
+  const same = (other: string): boolean => other.normalize() === name.normalize()
+  // A link leads to another name, and a file with several names can answer with any of them. Then the folder tells.
+  return (!link && same(basename(onDisk(join(dir, name))))) || readdirSync(dir).some(same)
 }
 
 /** Says which link on the way to `path` leads to something that is not there, for example a disk that is not connected. */
@@ -3673,7 +3680,7 @@ export class Checkpoints {
       try {
         st = lstatSync(dir)
         // The old spelling still opens a renamed folder on a Mac, even when the file we would add is missing.
-        if (process.platform === 'darwin' && st.isDirectory() && onDisk(dir).normalize() !== dir.normalize()) {
+        if (process.platform === 'darwin' && st.isDirectory() && !spelledSo(dirname(dir), parts[i]!, false)) {
           return { ok: false, reason: RENAMED }
         }
       } catch (err) {
@@ -3694,12 +3701,8 @@ export class Checkpoints {
     }
     try {
       const st = lstatSync(abs)
-      if (process.platform === 'darwin') {
-        // Resolve a regular file by its name on disk. For a link compare the name itself, never its target.
-        const same = st.isSymbolicLink()
-          ? readdirSync(dir).some((name) => name.normalize() === parts[parts.length - 1]!.normalize())
-          : onDisk(abs).normalize() === abs.normalize()
-        if (!same) return { ok: false, reason: RENAMED }
+      if (process.platform === 'darwin' && !spelledSo(dir, parts[parts.length - 1]!, st.isSymbolicLink())) {
+        return { ok: false, reason: RENAMED }
       }
       return { ok: true, abs, st }
     } catch (err) {

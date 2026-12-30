@@ -2,7 +2,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
@@ -218,6 +218,14 @@ describe('a rename that changes only the capitals', () => {
     expect((await c.redo(one)).files[0]!.action).toBe('kept')
     expect(read(cwd, 'LIB/thing')).toBe('mine')
     expect(c.project(cwd)[0]!.rolledBack).toBe(true)
+  })
+
+  it('takes a file that has a second name for the one that it is', async () => {
+    const { c, cwd, turn } = setup({ first: 'old' })
+    linkSync(join(cwd, 'first'), join(cwd, 'second'))
+    const one = await turn(cwd, 'one', { first: 'new' })
+    const kept = (await c.rollback(one)).files.filter((f) => f.note.includes('capitals'))
+    expect(kept).toEqual([])
   })
 })
 
