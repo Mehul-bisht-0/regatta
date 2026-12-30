@@ -2,7 +2,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
@@ -224,8 +224,26 @@ describe('a rename that changes only the capitals', () => {
     const { c, cwd, turn } = setup({ first: 'old' })
     linkSync(join(cwd, 'first'), join(cwd, 'second'))
     const one = await turn(cwd, 'one', { first: 'new' })
-    const kept = (await c.rollback(one)).files.filter((f) => f.note.includes('capitals'))
-    expect(kept).toEqual([])
+    const result = await c.rollback(one)
+    expect(result.verified).toBe(true)
+    expect(said(result)).toEqual({ first: 'rewound', second: 'rewound' })
+    expect(result.files.filter((f) => f.note.includes('capitals'))).toEqual([])
+    expect([read(cwd, 'first'), read(cwd, 'second')]).toEqual(['old', 'old'])
+  })
+
+  it('restores a link whose target has another basename', async () => {
+    const { c, cwd } = setup({ target: 'old' })
+    symlinkSync('target', join(cwd, 'leaf'))
+    await c.stepStart('pane-one', 'fake', cwd, 'one')
+    rmSync(join(cwd, 'leaf'))
+    symlinkSync('other', join(cwd, 'leaf'))
+    await c.stepEnd('pane-one')
+    const one = c.list('pane-one').find((s) => s.label === 'one')!.id
+
+    const result = await c.rollback(one)
+    expect(result.verified).toBe(true)
+    expect(said(result)).toEqual({ leaf: 'rewound' })
+    expect(readlinkSync(join(cwd, 'leaf'))).toBe('target')
   })
 })
 
