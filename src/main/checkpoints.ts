@@ -45,7 +45,7 @@ import {
 } from 'node:fs'
 import { lstat as lstatAsync, realpath as realpathAsync, rm, stat as statAsync } from 'node:fs/promises'
 import { availableParallelism, constants as osConstants, homedir, setPriority } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { withoutRepoRouting } from './env'
 import { leftOutFiles } from '../shared/checkpoints'
 import type { CheckpointStep, HeldFiles, RollbackFile, RollbackResult, SkippedItem, StepFile } from '../shared/checkpoints'
@@ -156,6 +156,7 @@ const EXEC_BITS_SUPPORTED = process.platform !== 'win32'
 const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null'
 
 const OPEN_WRITER = 'a program has this file open'
+const RENAMED = 'the name on disk has different capitals'
 const ALREADY_BACK = 'it is back as it was already'
 const FOLDER_BACK = 'not touched: this folder is back already'
 const CHANGED_SINCE = 'it changed after the roll back, so it stays as it is'
@@ -549,6 +550,13 @@ function isInside(parent: string, child: string): boolean {
  */
 function onDisk(path: string): string {
   return realpathSync.native(path)
+}
+
+/** Whether an entry has this spelling on disk. The folder above it may be opened by another one. */
+function spelledSo(dir: string, name: string, link: boolean): boolean {
+  const same = (other: string): boolean => other.normalize() === name.normalize()
+  // A link leads to another name, and a file with several names can answer with any of them. Then the folder tells.
+  return (!link && same(basename(onDisk(join(dir, name))))) || readdirSync(dir).some(same)
 }
 
 /** Says which link on the way to `path` leads to something that is not there, for example a disk that is not connected. */
@@ -1152,12 +1160,13 @@ interface PlanItem {
   folders?: Map<string, Stats>
 }
 
-/** What another step left in a file: its blob, null for no file, or undefined when git cannot be asked by this name. */
+/** What another step left in a file: its blob id, 'dir' for a tree, null for no entry, or undefined when git cannot be asked by this name. */
 interface OtherVersion {
   step: StoredStep
   /** What the other step did to this file is rolled back. */
   undone: boolean
-  oid: string | null | undefined
+  /** What it left there: the object of a file, null for nothing, undefined when that is not known. */
+  oid: string | 'dir' | 'gitlink' | null | undefined
 }
 
 interface RestoreHow {
@@ -3671,6 +3680,10 @@ export class Checkpoints {
       let st: Stats
       try {
         st = lstatSync(dir)
+        // The old spelling still opens a renamed folder on a Mac, even when the file we would add is missing.
+        if (process.platform === 'darwin' && st.isDirectory() && !spelledSo(dirname(dir), parts[i]!, false)) {
+          return { ok: false, reason: RENAMED }
+        }
       } catch (err) {
         if (errCode(err) === 'ENOENT') return { ok: true, abs, st: null }
         return { ok: false, operational: true, reason: `a parent folder cannot be read (${errCode(err) ?? errText(err)})` }
@@ -3688,7 +3701,11 @@ export class Checkpoints {
       if (nested) return { ok: false, reason: 'a parent folder is now a nested git repository' }
     }
     try {
-      return { ok: true, abs, st: lstatSync(abs) }
+      const st = lstatSync(abs)
+      if (process.platform === 'darwin' && !spelledSo(dir, parts[parts.length - 1]!, st.isSymbolicLink())) {
+        return { ok: false, reason: RENAMED }
+      }
+      return { ok: true, abs, st }
     } catch (err) {
       if (errCode(err) === 'ENOENT') return { ok: true, abs, st: null }
       return { ok: false, operational: true, reason: `the file cannot be read (${errCode(err) ?? errText(err)})` }
@@ -3882,7 +3899,7 @@ export class Checkpoints {
     const names = this.folderNames()
     const folder = names(ctx.root)
     const found = new Map<string, OtherVersion[]>(files.map((f) => [f.path, []]))
-    const asked = new Map<string, { object: string; version: OtherVersion }[]>()
+    const asked = new Map<string, { sha: string; path: string; version: OtherVersion }[]>()
     const others = [...this.allSteps.values()].filter((s) => s.id !== step.id && s.end && related(names(s.cwd), folder))
     for (const other of others.sort(newestFirst)) {
       const later = dir === 'rollback' ? isLater(other, step) : isAfterRollback(other, step)
@@ -3896,15 +3913,31 @@ export class Checkpoints {
         // git takes one name per line. A name with a line break in it cannot be asked, so it counts as the later step's.
         if (f.path.includes('\n')) continue
         if (!asked.has(other.shadowDir)) asked.set(other.shadowDir, [])
-        asked.get(other.shadowDir)!.push({ object: `${undone ? other.start : other.end}:${f.path}`, version })
+        asked.get(other.shadowDir)!.push({ sha: undone ? other.start : other.end!, path: f.path, version })
       }
     }
     for (const [shadowDir, wanted] of asked) {
       try {
-        const input = wanted.map((w) => `${w.object}\n`).join('')
-        const lines = (await this.gitText(this.ctxFor(ctx.root, shadowDir, ctx.base), ['cat-file', '--batch-check'], { input })).split('\n')
+        const store = this.ctxFor(ctx.root, shadowDir, ctx.base)
+        const input = wanted.map((w) => `${w.sha}:${w.path}\n`).join('')
+        const lines = (await this.gitText(store, ['cat-file', '--batch-check'], { input })).split('\n')
         if (lines.length !== wanted.length + 1) throw new Error('the answer is not complete')
-        wanted.forEach((w, i) => (w.version.oid = /^([0-9a-f]{40,64}) blob /.exec(lines[i]!)?.[1] ?? null))
+        // Without a file or folder it can be gone, or be a nested repository, which git may call missing too. Only the
+        // tree tells. A nested repository never comes off, so nothing may wait for it.
+        const unnamed = new Map<string, typeof wanted>()
+        wanted.forEach((w, i) => {
+          const entry = /^([0-9a-f]{40,64}) (blob|tree) /.exec(lines[i]!)
+          if (entry) w.version.oid = entry[2] === 'tree' ? 'dir' : entry[1]!
+          else unnamed.set(w.sha, [...(unnamed.get(w.sha) ?? []), w])
+        })
+        for (const [sha, list] of unnamed) {
+          const tree = await this.lookupTree(store, sha, list.map((w) => w.path))
+          for (const w of list) {
+            const kind = tree.get(w.path)!.kind
+            if (kind === 'absent') w.version.oid = null
+            else if (kind === 'gitlink') w.version.oid = kind
+          }
+        }
       } catch (err) {
         // Not known is not "nobody": the files these steps changed stay.
         this.log(`Could not read what other steps left in ${shadowDir}`, err)
@@ -4281,9 +4314,10 @@ export class Checkpoints {
 
     // Which files this request may touch.
     const candidates: StepFile[] = []
+    const earlierRedo: StepFile[] = []
     for (const f of step.files) {
       if (dir === 'rollback' || !step.rewoundPaths || rewound.has(f.path)) candidates.push(f)
-      else if (restored.has(f.path)) note(f, 'restored', '')
+      else if (restored.has(f.path)) earlierRedo.push(f)
       else note(f, 'kept', 'not rolled back')
     }
 
@@ -4307,6 +4341,17 @@ export class Checkpoints {
         toTree = await this.lookupTree(ctx, toSha, paths)
         if (done || (dir === 'rollback' && step.partialDirection === 'rollback')) left = await this.leftBehind(ctx, step, toTree)
         others = await this.otherVersions(ctx, step, dir, candidates)
+        // A previous try restored these files. Check what is still there for the result, but never write them again.
+        const previous = await this.lookupTree(ctx, toSha, earlierRedo.map((f) => f.path))
+        for (const f of earlierRedo) {
+          const g = this.gate(root, base, f.path)
+          const target = previous.get(f.path)!
+          const cur = g.ok ? await this.describeCurrent(ctx, g) : null
+          // As when it was read back after the redo: a folder that held only a nested repository is not made again.
+          const same = cur ? entryMatches(cur, target) || (target.kind === 'dir' && cur.kind === 'absent') : !g.ok && g.absent && target.kind === 'absent'
+          if (same) note(f, 'restored', '')
+          else note(f, 'kept', g.ok ? 'it changed after the redo' : `not touched: ${g.reason}`)
+        }
       } catch (err) {
         return refuse(`Nothing was changed: Regatta could not read this checkpoint (${errText(err)}).`)
       }
@@ -4325,7 +4370,7 @@ export class Checkpoints {
       }
       /** The step whose version of the file is on disk now, among those this operation must not pass over. */
       const ownerOf = (path: string, cur: Current): OtherVersion | undefined => {
-        const oid = cur.kind === 'absent' ? null : 'oid' in cur ? cur.oid : ''
+        const oid = cur.kind === 'absent' ? null : 'oid' in cur ? cur.oid : cur.kind
         const same = others.get(path)!.filter((v) => v.oid === undefined || v.oid === oid)
         return same.find((v) => !v.undone) ?? same[0]
       }
@@ -4337,6 +4382,15 @@ export class Checkpoints {
       }
       /** Redo: files that were kept and are not as the step had left them, so there is something to redo later. */
       const toRedo = new Set<string>()
+      // A later step can replace the file with a folder, or remove it when replacing a parent.
+      // These paths leave the plan before the usual check for a later version. Retry must still have them.
+      const laterReplacement = (f: StepFile, current: Current): boolean => {
+        const owner = ownerOf(f.path, current)
+        if (!owner || owner.undone) return false
+        keepForLater(f, owner.step)
+        if (dir === 'redo') toRedo.add(f.path)
+        return true
+      }
       const inFolder = (parent: string): StepFile[] => candidates.filter((f) => replacements.get(f.path) === parent)
       const parentFirst = (f: StepFile): number => Number(replacements.get(f.path) !== f.path)
       if (replacements.size) candidates.sort((a, b) => parentFirst(a) - parentFirst(b))
@@ -4375,7 +4429,9 @@ export class Checkpoints {
             note(f, verb, '')
             continue
           }
+          if (g.absent && !was && !parent && laterReplacement(f, { kind: 'absent' })) continue
           note(f, 'kept', `not touched: ${g.reason}`)
+          if (dir === 'redo' && g.reason === RENAMED) toRedo.add(f.path)
           if (was) since.add(f.path)
           continue
         }
@@ -4444,10 +4500,11 @@ export class Checkpoints {
           continue
         }
         if (cur.kind === 'dir' && from.kind !== 'dir') {
+          if (!parent && laterReplacement(f, cur)) continue
           note(f, 'kept', 'not touched: a folder is in the way')
           // An empty or wholly ignored folder has no tree. We cannot remove it or
           // call the file underneath it restored. Let the user move it and try again.
-          if (from.kind === 'absent' && (to.kind === 'file' || to.kind === 'symlink')) {
+          if (to.kind === 'file' || to.kind === 'symlink') {
             held.add(f.path)
             holdBack(f.path, 'was not restored: a folder is in the way')
           }
@@ -4694,8 +4751,9 @@ export class Checkpoints {
       const waits = [...toRedo].filter((path) => outcome.get(path)?.later && others.get(path)!.every((v) => v.undone || canComeOff(v.step)))
       const partialNow = failed > 0 || unverified.size > 0 || busy.size > 0 || held.size > 0
       const doneNow = step.files.filter((f) => outcome.get(f.path)?.action === verb).map((f) => f.path)
-      if (dir === 'redo' && (partialNow || waits.length > 0)) step.restoredPaths = doneNow.filter((path) => !unverified.has(path))
-      else delete step.restoredPaths
+      if (dir === 'redo' && (partialNow || waits.length > 0)) {
+        step.restoredPaths = [...new Set([...restored, ...doneNow.filter((path) => !unverified.has(path))])]
+      } else delete step.restoredPaths
       if (dir === 'rollback') {
         delete step.laterPaths
         const waiting = step.files.map((f) => f.path).filter((path) => outcome.get(path)?.later && !since.has(path))
@@ -4728,6 +4786,11 @@ export class Checkpoints {
         }
       } else if (!partialNow && doneNow.length === 0 && toRedo.size > 0) {
         // Nothing came back, so it is still rolled back, and the redo can follow when what is in the way is gone.
+        // A try before this one can have asked for Retry, which has nothing left to do.
+        if (waits.length === 0) {
+          delete step.partial
+          delete step.partialDirection
+        }
       } else if (partialNow || waits.length > 0) {
         step.rolledBack = true
         step.partial = true
