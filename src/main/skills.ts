@@ -178,7 +178,7 @@ function readSkillFile(file: string): FrontMatter | null {
         if (idx === -1) continue
         const key = line.slice(0, idx).trim()
         const rawValue = line.slice(idx + 1)
-        let value = rawValue.trim()
+        let value = stripQuotedComment(rawValue.trim())
         const blockMatch = /^([>|])(?:[-+]?[1-9]?|[1-9]?[-+]?)$/.exec(value)
         if (blockMatch) {
           const style = blockMatch[1]
@@ -221,6 +221,26 @@ function readSkillFile(file: string): FrontMatter | null {
   } catch {
     return null
   }
+}
+
+function stripQuotedComment(value: string): string {
+  const quote = value[0]
+  if (quote !== '"' && quote !== "'") return value
+
+  for (let i = 1; i < value.length; i++) {
+    if (quote === '"' && value[i] === '\\') {
+      i++
+      continue
+    }
+    if (value[i] !== quote) continue
+    if (quote === "'" && value[i + 1] === "'") {
+      i++
+      continue
+    }
+    // Only the first unescaped closing quote can introduce a trailing comment.
+    return /^[ \t]+#/.test(value.slice(i + 1)) ? value.slice(0, i + 1) : value
+  }
+  return value
 }
 
 function stripPlainComment(text: string): string {
