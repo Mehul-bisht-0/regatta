@@ -74,8 +74,6 @@ interface QueuedInput {
   submit: boolean
   /** Without Enter, but a question on the screen can take it for the answer. */
   answers: boolean
-  /** The text these keys add to the line, without control sequences. */
-  text: string
   /** The line Enter submitted, for the step label and the slash-command rule. */
   submitted: string
   /** A key such as Ctrl-U may have changed the line, so the agent may have got another text than `submitted`. */
@@ -87,8 +85,6 @@ interface QueuedInput {
 interface Asked {
   /** The key went in. It does not when the pane is closed before that. */
   sent: boolean
-  /** What the first such key adds to the line, so it can stay out of the next prompt's name. */
-  key: string
   /** Its rows, if it is a dialog that is known row by row, and all of the screen. */
   dialog: string | null
   screen: string
@@ -519,14 +515,9 @@ export class SessionManager {
     // keys: the key may have been a yes, and then the agent changes files. What protects them must not depend on that guess.
     const answeredByKey = session.asked !== null && status.state !== 'waiting'
     if (answeredByKey) {
-      // The question is gone, so the first key was the answer to it and not the first letter of the next prompt.
-      const answerKey = session.asked?.key ?? ''
+      // The question is gone, so a key like these was the answer to it and not the first letter of the next prompt.
       this.answered(session)
-      if (answerKey) {
-        const withoutAnswer = (line: string): string => (line.startsWith(answerKey) ? line.slice(answerKey.length) : line)
-        session.typed = withoutAnswer(session.typed)
-        for (const job of session.inputQueue) job.submitted = withoutAnswer(job.submitted)
-      } else if (/^\s*[\dyna]\s*$/i.test(session.typed)) session.typed = ''
+      if (/^\s*[\dyna]\s*$/i.test(session.typed)) session.typed = ''
       session.stepUnnamed = this.hasUnsentPrompt(session)
     }
     if (before !== 'working' && status.state === 'working') {
@@ -579,7 +570,7 @@ export class SessionManager {
     if (session.stepOpen) return session.opening ?? Promise.resolve()
     session.stepOpen = true
     session.stepLate = session.stepUnnamed = false
-    session.asked = maybe ? { sent: false, key: '', dialog: session.tracker.dialog(), screen: stillScreen(session) } : null
+    session.asked = maybe ? { sent: false, dialog: session.tracker.dialog(), screen: stillScreen(session) } : null
     session.stepFor = null
     const name = label || this.stepName(session)
     const opening = Promise.resolve()
@@ -698,10 +689,7 @@ export class SessionManager {
     }
     if (job.fromUser && !isTerminalReport(job.data)) s.awaitingEcho = true
     s.pty.write(job.data)
-    if (s.asked && job.answers) {
-      if (!s.asked.sent) s.asked.key = job.text
-      s.asked.sent = true
-    }
+    if (s.asked && job.answers) s.asked.sent = true
     if (job.fromUser && job.submit) this.onUserSubmit?.(s.info.id, job.submitted, job.edited)
     this.applyStatus(s, s.tracker.onInput(job.data, job.submit))
     job.control?.delivered?.()
@@ -783,7 +771,7 @@ export class SessionManager {
     const submit = typed.includes('\r')
     const edited = s.edited || (!isTerminalReport(data) && editsLine(data.slice(interruptAt + 1)))
     s.edited = edited && !submit
-    const job: QueuedInput = { data, at: performance.now(), fromUser, submit, answers: !submit && canAnswer(data, s.info.agent), text: typed, submitted, edited, control }
+    const job: QueuedInput = { data, at: performance.now(), fromUser, submit, answers: !submit && canAnswer(data, s.info.agent), submitted, edited, control }
     // Pressing Enter on an idle agent starts its work, and so does the answer to its question. The opening checkpoint
     // must exist before the agent can touch a file, so that input (and anything typed after it) waits for the snapshot.
     if (interrupt || (!s.draining && s.inputQueue.length === 0 && !this.mustWait(s, job))) {
