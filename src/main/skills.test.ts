@@ -239,6 +239,37 @@ describe('importable', () => {
     expect(found[0]).toMatchObject({ name: 'nested', description: '' })
   })
 
+  it('strips comments after quoted fields even when the comment ends in a quote', async () => {
+    const { store, home } = setup()
+    const file = writeSkillFile(
+      home,
+      'quoted',
+      '---\nname: "Release helper" # say "hi"\ndescription: \'It\'\'s #1\'\t# one line\n---\nBody.\n'
+    )
+    const expected = { name: 'Release helper', description: "It's #1" }
+    expect((await store.importable())[0]).toMatchObject(expected)
+    expect((await store.import(file))[0]).toMatchObject(expected)
+  })
+
+  it('keeps escaped quotes and hashes inside a quoted value before a comment', async () => {
+    const { store, home } = setup()
+    writeSkillFile(
+      home,
+      'quoted',
+      '---\nname: "Use \\" #1\\" now" # label\ndescription: "Path\\\\" # note\n---\nBody.\n'
+    )
+    expect((await store.importable())[0]).toMatchObject({ name: 'Use " #1" now', description: 'Path\\' })
+  })
+
+  it('leaves a hash without a separating blank and other trailing text alone', async () => {
+    const { store, home } = setup()
+    writeSkillFile(home, 'quoted', '---\nname: "Release helper"#x\ndescription: \'Notes\' extra # text\n---\nBody.\n')
+    expect((await store.importable())[0]).toMatchObject({
+      name: '"Release helper"#x',
+      description: "'Notes' extra # text"
+    })
+  })
+
   it('decodes escaped quotes in single and double quoted front matter', async () => {
     const { store, home } = setup()
     const file = writeSkillFile(
