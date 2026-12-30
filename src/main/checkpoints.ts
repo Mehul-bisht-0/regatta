@@ -1153,7 +1153,7 @@ interface PlanItem {
   folders?: Map<string, Stats>
 }
 
-/** What another step left in a file: its blob, null for no file, or undefined when git cannot be asked by this name. */
+/** What another step left in a file: its blob id, 'dir' for a tree, null for no entry, or undefined when git cannot be asked by this name. */
 interface OtherVersion {
   step: StoredStep
   /** What the other step did to this file is rolled back. */
@@ -3917,7 +3917,10 @@ export class Checkpoints {
         const input = wanted.map((w) => `${w.object}\n`).join('')
         const lines = (await this.gitText(this.ctxFor(ctx.root, shadowDir, ctx.base), ['cat-file', '--batch-check'], { input })).split('\n')
         if (lines.length !== wanted.length + 1) throw new Error('the answer is not complete')
-        wanted.forEach((w, i) => (w.version.oid = /^([0-9a-f]{40,64}) blob /.exec(lines[i]!)?.[1] ?? null))
+        wanted.forEach((w, i) => {
+          const entry = /^([0-9a-f]{40,64}) (blob|tree) /.exec(lines[i]!)
+          w.version.oid = entry?.[2] === 'tree' ? 'dir' : entry?.[1] ?? null
+        })
       } catch (err) {
         // Not known is not "nobody": the files these steps changed stay.
         this.log(`Could not read what other steps left in ${shadowDir}`, err)
@@ -4338,7 +4341,7 @@ export class Checkpoints {
       }
       /** The step whose version of the file is on disk now, among those this operation must not pass over. */
       const ownerOf = (path: string, cur: Current): OtherVersion | undefined => {
-        const oid = cur.kind === 'absent' ? null : 'oid' in cur ? cur.oid : ''
+        const oid = cur.kind === 'absent' ? null : 'oid' in cur ? cur.oid : cur.kind
         const same = others.get(path)!.filter((v) => v.oid === undefined || v.oid === oid)
         return same.find((v) => !v.undone) ?? same[0]
       }
@@ -4350,6 +4353,15 @@ export class Checkpoints {
       }
       /** Redo: files that were kept and are not as the step had left them, so there is something to redo later. */
       const toRedo = new Set<string>()
+      // A later step can replace the file with a folder, or remove it when replacing a parent.
+      // These paths leave the plan before the usual check for a later version. Retry must still have them.
+      const laterReplacement = (f: StepFile, current: Current): boolean => {
+        const owner = ownerOf(f.path, current)
+        if (!owner || owner.undone) return false
+        keepForLater(f, owner.step)
+        if (dir === 'redo') toRedo.add(f.path)
+        return true
+      }
       const inFolder = (parent: string): StepFile[] => candidates.filter((f) => replacements.get(f.path) === parent)
       const parentFirst = (f: StepFile): number => Number(replacements.get(f.path) !== f.path)
       if (replacements.size) candidates.sort((a, b) => parentFirst(a) - parentFirst(b))
@@ -4388,6 +4400,7 @@ export class Checkpoints {
             note(f, verb, '')
             continue
           }
+          if (g.absent && !was && !parent && laterReplacement(f, { kind: 'absent' })) continue
           note(f, 'kept', `not touched: ${g.reason}`)
           if (dir === 'redo' && g.reason === RENAMED) toRedo.add(f.path)
           if (was) since.add(f.path)
@@ -4458,10 +4471,11 @@ export class Checkpoints {
           continue
         }
         if (cur.kind === 'dir' && from.kind !== 'dir') {
+          if (!parent && laterReplacement(f, cur)) continue
           note(f, 'kept', 'not touched: a folder is in the way')
           // An empty or wholly ignored folder has no tree. We cannot remove it or
           // call the file underneath it restored. Let the user move it and try again.
-          if (from.kind === 'absent' && (to.kind === 'file' || to.kind === 'symlink')) {
+          if (to.kind === 'file' || to.kind === 'symlink') {
             held.add(f.path)
             holdBack(f.path, 'was not restored: a folder is in the way')
           }

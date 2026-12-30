@@ -221,6 +221,46 @@ describe('a rename that changes only the capitals', () => {
   })
 })
 
+describe('a later step exchanges a file and a folder', () => {
+  it.each(['lib', 'lib/a'])('keeps Retry for %s in both directions after a restart', async (path) => {
+    for (const redo of [false, true]) {
+      const { c, base, cwd, turn } = setup({ [path]: 'old', page: 'old' })
+      execFileSync('git', ['init', '-q'], { cwd })
+      const one = await turn(cwd, 'one', { [path]: 'one', page: 'one' })
+      if (redo) await c.rollback(one)
+      await c.stepStart('second', 'codex', cwd, 'two')
+      rmSync(join(cwd, 'lib'), { recursive: true })
+      const other = path === 'lib' ? 'lib/a' : 'lib'
+      put(cwd, { [other]: 'two' })
+      await c.stepEnd('second')
+      const two = c.list('second')[0]!.id
+
+      const result = redo ? await c.redo(one) : await c.rollback(one)
+      expect(said(result)).toEqual({ [path]: `${LATER}: two`, page: redo ? 'restored' : 'rewound' })
+      expect(read(cwd, other)).toBe('two')
+      const again = start(base).c
+      expect(again.list('pane-one')[0]).toMatchObject(redo ? { partialDirection: 'redo' } : { waiting: 1 })
+      await again.rollback(two)
+      expect((redo ? await again.redo(one) : await again.rollback(one)).verified).toBe(true)
+      expect(read(cwd, path)).toBe(redo ? 'one' : 'old')
+    }
+  })
+
+  it('keeps a redo available when the user put a folder at the name of an edited file', async () => {
+    const { c, cwd, turn } = setup({ page: 'old' })
+    const one = await turn(cwd, 'one', { page: 'new' })
+    await c.rollback(one)
+    renameSync(join(cwd, 'page'), join(cwd, 'saved'))
+    put(cwd, { 'page/draft': 'mine' })
+    expect((await c.redo(one)).verified).toBe(false)
+    expect(c.project(cwd)[0]!.partialDirection).toBe('redo')
+    renameSync(join(cwd, 'page'), join(cwd, 'notes'))
+    renameSync(join(cwd, 'saved'), join(cwd, 'page'))
+    await c.redo(one)
+    expect([read(cwd, 'page'), read(cwd, 'notes/draft')]).toEqual(['new', 'mine'])
+  })
+})
+
 describe('steps come off in order', () => {
   it('a file that a later step changed stays and that step is named, the others go back', async () => {
     const { cwd, base, turn } = setup({ page: '1', style: '1' })
