@@ -4404,7 +4404,7 @@ export class Checkpoints {
       // Kept because of something the user can move away: Retry finishes these.
       const held = new Set<string>()
       const heldBack = new Map<string, string>()
-      // Files a folder replaced: moving the folder away is not enough, the file itself must be back too.
+      // Files the step left behind and a folder replaced: moving the folder away is not enough, the file must be back too.
       const fileBack = new Set<string>()
       const holdBack = (path: string, why: string): void => void heldBack.set(path, `${path} ${why.replace('not touched: ', '')}`)
       mkdirSync(tmpDir, { recursive: true })
@@ -4508,7 +4508,7 @@ export class Checkpoints {
           // call the file underneath it restored. Let the user move it and try again.
           if (to.kind === 'file' || to.kind === 'symlink') {
             held.add(f.path)
-            fileBack.add(f.path)
+            if (from.kind !== 'absent') fileBack.add(f.path)
             holdBack(f.path, 'was not restored: a folder is in the way')
           }
           continue
