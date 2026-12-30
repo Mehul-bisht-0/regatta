@@ -37,7 +37,7 @@ function ActionBadge({ file }: { file: RollbackFile }): React.JSX.Element {
         ? 'border-st-idle/40 text-st-idle'
         : 'border-line-strong text-muted'
   return (
-    <span className={cx('shrink-0 rounded-full border px-1.5 py-px text-[10.5px] font-medium', tone)}>
+    <span data-testid="checkpoint-file-action" className={cx('inline-block max-w-full break-words rounded-md border px-1.5 py-px text-[10.5px] font-medium leading-4', tone)}>
       {fileLabel(file)}
     </span>
   )
@@ -48,13 +48,17 @@ function FileRow({ file }: { file: RollbackFile | { path: string; added: number;
   return (
     <div className="py-0.5">
       <div className="flex items-center gap-2 text-[12px]">
-        <span className="min-w-0 flex-1 truncate font-mono text-fg" title={file.path}>
+        <span data-testid="checkpoint-file-name" className="min-w-[12ch] flex-1 truncate font-mono text-fg" title={file.path}>
           {file.path}
         </span>
         <span className="shrink-0 font-mono text-[11px] text-st-idle">+{file.added}</span>
         <span className="shrink-0 font-mono text-[11px] text-st-failed">-{file.removed}</span>
-        {'action' in file && <ActionBadge file={file} />}
       </div>
+      {'action' in file && (
+        <div className="mt-0.5">
+          <ActionBadge file={file} />
+        </div>
+      )}
       {later && (
         <p data-testid="checkpoint-later" className="truncate text-[11px] text-muted" title={later.folder ? `${later.label} (${later.folder})` : later.label}>
           {stepTime(later.endedAt, Date.now())} · {later.folder && `in ${basename(later.folder)} · `}
