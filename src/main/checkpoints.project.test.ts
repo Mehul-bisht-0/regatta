@@ -254,6 +254,33 @@ describe('a later step exchanges a file and a folder', () => {
     }
   })
 
+  it.each([false, true])('does not wait for a nested git repository at the name of a file (redo: %s)', async (redo) => {
+    const { c, base, cwd, turn } = setup({ lib: 'old', page: 'old' })
+    const one = await turn(cwd, 'one', { lib: 'one', page: 'one' })
+    if (redo) await c.rollback(one)
+    await c.stepStart('second', 'codex', cwd, 'two')
+    rmSync(join(cwd, 'lib'))
+    put(cwd, { 'lib/a': 'two' })
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: join(cwd, 'lib') })
+    git('init', '-q')
+    git('add', 'a')
+    git('commit', '-qm', 'a')
+    await c.stepEnd('second')
+    expect(c.list('second')[0]!.files.map((f) => f.path)).toEqual(['lib'])
+
+    const again = start(base).c
+    const first = redo ? await again.redo(one) : await again.rollback(one)
+    expect(said(first)).toEqual({ lib: 'not touched: a folder is in the way', page: redo ? 'restored' : 'rewound' })
+    expect(first.verified).toBe(false)
+    renameSync(join(cwd, 'lib'), join(cwd, 'moved'))
+    const last = redo ? await again.redo(one) : await again.rollback(one)
+    expect(last.files.find((f) => f.path === 'lib')).toMatchObject({ action: 'kept' })
+    expect(last.files.find((f) => f.path === 'lib')!.later).toBeUndefined()
+    expect(last.verified).toBe(true)
+    expect(again.list('pane-one')[0]!.partial).toBeFalsy()
+    expect([read(cwd, 'page'), read(cwd, 'moved/a')]).toEqual([redo ? 'one' : 'old', 'two'])
+  })
+
   it('keeps a redo available when the user put a folder at the name of an edited file', async () => {
     const { c, cwd, turn } = setup({ page: 'old' })
     const one = await turn(cwd, 'one', { page: 'new' })

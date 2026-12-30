@@ -1165,7 +1165,8 @@ interface OtherVersion {
   step: StoredStep
   /** What the other step did to this file is rolled back. */
   undone: boolean
-  oid: string | null | undefined
+  /** What it left there: the object of a file, null for nothing, undefined when that is not known. */
+  oid: string | 'dir' | 'gitlink' | null | undefined
 }
 
 interface RestoreHow {
@@ -3898,7 +3899,7 @@ export class Checkpoints {
     const names = this.folderNames()
     const folder = names(ctx.root)
     const found = new Map<string, OtherVersion[]>(files.map((f) => [f.path, []]))
-    const asked = new Map<string, { object: string; version: OtherVersion }[]>()
+    const asked = new Map<string, { object: string; there: boolean; version: OtherVersion }[]>()
     const others = [...this.allSteps.values()].filter((s) => s.id !== step.id && s.end && related(names(s.cwd), folder))
     for (const other of others.sort(newestFirst)) {
       const later = dir === 'rollback' ? isLater(other, step) : isAfterRollback(other, step)
@@ -3912,7 +3913,7 @@ export class Checkpoints {
         // git takes one name per line. A name with a line break in it cannot be asked, so it counts as the later step's.
         if (f.path.includes('\n')) continue
         if (!asked.has(other.shadowDir)) asked.set(other.shadowDir, [])
-        asked.get(other.shadowDir)!.push({ object: `${undone ? other.start : other.end}:${f.path}`, version })
+        asked.get(other.shadowDir)!.push({ object: `${undone ? other.start : other.end}:${f.path}`, there: (undone ? f.removed : f.added) > 0, version })
       }
     }
     for (const [shadowDir, wanted] of asked) {
@@ -3922,7 +3923,9 @@ export class Checkpoints {
         if (lines.length !== wanted.length + 1) throw new Error('the answer is not complete')
         wanted.forEach((w, i) => {
           const entry = /^([0-9a-f]{40,64}) (blob|tree) /.exec(lines[i]!)
-          w.version.oid = entry?.[2] === 'tree' ? 'dir' : entry?.[1] ?? null
+          // A nested repository is no file or folder of the store, and an older git calls it missing. Its line in the
+          // step tells it from a file that is gone. Such a version never comes off, so nothing may wait for it.
+          w.version.oid = entry?.[2] === 'tree' ? 'dir' : entry?.[1] ?? (w.there ? 'gitlink' : null)
         })
       } catch (err) {
         // Not known is not "nobody": the files these steps changed stay.
