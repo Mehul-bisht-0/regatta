@@ -156,6 +156,7 @@ const EXEC_BITS_SUPPORTED = process.platform !== 'win32'
 const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null'
 
 const OPEN_WRITER = 'a program has this file open'
+const RENAMED = 'the name on disk has different capitals'
 const ALREADY_BACK = 'it is back as it was already'
 const FOLDER_BACK = 'not touched: this folder is back already'
 const CHANGED_SINCE = 'it changed after the roll back, so it stays as it is'
@@ -3671,6 +3672,10 @@ export class Checkpoints {
       let st: Stats
       try {
         st = lstatSync(dir)
+        // The old spelling still opens a renamed folder on a Mac, even when the file we would add is missing.
+        if (process.platform === 'darwin' && st.isDirectory() && onDisk(dir).normalize() !== dir.normalize()) {
+          return { ok: false, reason: RENAMED }
+        }
       } catch (err) {
         if (errCode(err) === 'ENOENT') return { ok: true, abs, st: null }
         return { ok: false, operational: true, reason: `a parent folder cannot be read (${errCode(err) ?? errText(err)})` }
@@ -3688,7 +3693,15 @@ export class Checkpoints {
       if (nested) return { ok: false, reason: 'a parent folder is now a nested git repository' }
     }
     try {
-      return { ok: true, abs, st: lstatSync(abs) }
+      const st = lstatSync(abs)
+      if (process.platform === 'darwin') {
+        // Resolve a regular file by its name on disk. For a link compare the name itself, never its target.
+        const same = st.isSymbolicLink()
+          ? readdirSync(dir).some((name) => name.normalize() === parts[parts.length - 1]!.normalize())
+          : onDisk(abs).normalize() === abs.normalize()
+        if (!same) return { ok: false, reason: RENAMED }
+      }
+      return { ok: true, abs, st }
     } catch (err) {
       if (errCode(err) === 'ENOENT') return { ok: true, abs, st: null }
       return { ok: false, operational: true, reason: `the file cannot be read (${errCode(err) ?? errText(err)})` }
@@ -4376,6 +4389,7 @@ export class Checkpoints {
             continue
           }
           note(f, 'kept', `not touched: ${g.reason}`)
+          if (dir === 'redo' && g.reason === RENAMED) toRedo.add(f.path)
           if (was) since.add(f.path)
           continue
         }

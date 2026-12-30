@@ -192,6 +192,35 @@ describe('an earlier step after a restart', () => {
   })
 })
 
+describe('a rename that changes only the capitals', () => {
+  it('keeps a file another agent renamed after its creation', async () => {
+    const { c, cwd, base, turn } = setup({ keep: 'here' })
+    execFileSync('git', ['init', '-q'], { cwd })
+    if (!existsSync(join(cwd, 'KEEP'))) return
+    const one = await turn(cwd, 'one', { readme: 'new' })
+    await c.stepStart('two', 'claude', cwd, 'rename')
+    renameSync(join(cwd, 'readme'), join(cwd, 'README'))
+    await c.stepEnd('two')
+
+    const again = start(base).c
+    expect((await again.preview(one)).files[0]).toMatchObject({ action: 'kept', note: expect.stringContaining('capitals') })
+    expect((await again.rollback(one)).files[0]!.action).toBe('kept')
+    expect(readdirSync(cwd)).toContain('README')
+    expect(read(cwd, 'README')).toBe('new')
+  })
+
+  it('does not redo a deletion through a renamed folder', async () => {
+    const { c, cwd, turn } = setup({ 'lib/thing': 'mine', keep: 'here' })
+    if (!existsSync(join(cwd, 'LIB'))) return
+    const one = await turn(cwd, 'one', { 'lib/thing': null })
+    await c.rollback(one)
+    renameSync(join(cwd, 'lib'), join(cwd, 'LIB'))
+    expect((await c.redo(one)).files[0]!.action).toBe('kept')
+    expect(read(cwd, 'LIB/thing')).toBe('mine')
+    expect(c.project(cwd)[0]!.rolledBack).toBe(true)
+  })
+})
+
 describe('steps come off in order', () => {
   it('a file that a later step changed stays and that step is named, the others go back', async () => {
     const { cwd, base, turn } = setup({ page: '1', style: '1' })
