@@ -43,7 +43,7 @@
   },
   "overrides": {
     "app-builder-lib": {
-      "tar": "8.2.1",
+      "tar": "8.2.3",
       "minimatch": "11.0.25",
       "@electron/rebuild": {
         "node-gyp": "13.2.0"
