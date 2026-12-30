@@ -292,7 +292,9 @@ describe('a later step exchanges a file and a folder', () => {
     await c.rollback(one)
     renameSync(join(cwd, 'page'), join(cwd, 'saved'))
     put(cwd, { 'page/draft': 'mine' })
-    expect((await c.redo(one)).verified).toBe(false)
+    const first = await c.redo(one)
+    expect(first.verified).toBe(false)
+    expect(first.summary).toContain('Move page away and put the file back, then use Retry')
     expect(c.project(cwd)[0]!.partialDirection).toBe('redo')
     renameSync(join(cwd, 'page'), join(cwd, 'notes'))
     // The folder is away, the file is not back yet.
@@ -301,6 +303,21 @@ describe('a later step exchanges a file and a folder', () => {
     renameSync(join(cwd, 'saved'), join(cwd, 'page'))
     await c.redo(one)
     expect([read(cwd, 'page'), read(cwd, 'notes/draft')]).toEqual(['new', 'mine'])
+  })
+
+  it('says to put the file back when a folder stands where a rollback must write it', async () => {
+    const { c, cwd, turn } = setup({ page: 'old' })
+    const one = await turn(cwd, 'one', { page: 'new' })
+    renameSync(join(cwd, 'page'), join(cwd, 'saved'))
+    put(cwd, { 'page/draft': 'mine' })
+
+    const first = await c.rollback(one)
+    expect(first.verified).toBe(false)
+    expect(first.summary).toContain('Move page away and put the file back, then use Retry')
+    rmSync(join(cwd, 'page'), { recursive: true })
+    renameSync(join(cwd, 'saved'), join(cwd, 'page'))
+    expect((await c.rollback(one)).verified).toBe(true)
+    expect(read(cwd, 'page')).toBe('old')
   })
 })
 
