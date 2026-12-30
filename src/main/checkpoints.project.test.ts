@@ -761,6 +761,22 @@ describe('a redo', () => {
     expect(step('one').partial).toBeUndefined()
   })
 
+  it('does not report an edit after a partial redo as restored on Retry', async () => {
+    const { cwd, base, c, turn } = setup({ page: 'old', style: 'old' })
+    execFileSync('git', ['init', '-q'], { cwd })
+    const one = await turn(cwd, 'one', { page: 'new', style: 'new' })
+    await c.rollback(one)
+    const two = await turn(cwd, 'two', { style: 'later' })
+    expect(said(await c.redo(one))).toEqual({ page: 'restored', style: `${LATER}: two` })
+    put(cwd, { page: 'mine' })
+    const again = start(base).c
+    await again.rollback(two)
+    const retry = await again.redo(one)
+    expect(said(retry)).toEqual({ page: 'it changed after the redo', style: 'restored' })
+    expect(retry.summary).toContain('Restored 1 of 2 files')
+    expect([read(cwd, 'page'), read(cwd, 'style')]).toEqual(['mine', 'new'])
+  })
+
   it('that left a file to a later step can be taken back', async () => {
     const { cwd, c, turn } = setup({ page: '1', style: '1' })
     const one = await turn(cwd, 'one', { page: '2', style: '2' })

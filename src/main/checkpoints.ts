@@ -4297,9 +4297,10 @@ export class Checkpoints {
 
     // Which files this request may touch.
     const candidates: StepFile[] = []
+    const earlierRedo: StepFile[] = []
     for (const f of step.files) {
       if (dir === 'rollback' || !step.rewoundPaths || rewound.has(f.path)) candidates.push(f)
-      else if (restored.has(f.path)) note(f, 'restored', '')
+      else if (restored.has(f.path)) earlierRedo.push(f)
       else note(f, 'kept', 'not rolled back')
     }
 
@@ -4323,6 +4324,15 @@ export class Checkpoints {
         toTree = await this.lookupTree(ctx, toSha, paths)
         if (done || (dir === 'rollback' && step.partialDirection === 'rollback')) left = await this.leftBehind(ctx, step, toTree)
         others = await this.otherVersions(ctx, step, dir, candidates)
+        // A previous try restored these files. Check what is still there for the result, but never write them again.
+        const previous = await this.lookupTree(ctx, toSha, earlierRedo.map((f) => f.path))
+        for (const f of earlierRedo) {
+          const g = this.gate(root, base, f.path)
+          const target = previous.get(f.path)!
+          const same = g.ok ? entryMatches(await this.describeCurrent(ctx, g), target) : g.absent && target.kind === 'absent'
+          if (same) note(f, 'restored', '')
+          else note(f, 'kept', g.ok ? 'it changed after the redo' : `not touched: ${g.reason}`)
+        }
       } catch (err) {
         return refuse(`Nothing was changed: Regatta could not read this checkpoint (${errText(err)}).`)
       }
@@ -4722,8 +4732,9 @@ export class Checkpoints {
       const waits = [...toRedo].filter((path) => outcome.get(path)?.later && others.get(path)!.every((v) => v.undone || canComeOff(v.step)))
       const partialNow = failed > 0 || unverified.size > 0 || busy.size > 0 || held.size > 0
       const doneNow = step.files.filter((f) => outcome.get(f.path)?.action === verb).map((f) => f.path)
-      if (dir === 'redo' && (partialNow || waits.length > 0)) step.restoredPaths = doneNow.filter((path) => !unverified.has(path))
-      else delete step.restoredPaths
+      if (dir === 'redo' && (partialNow || waits.length > 0)) {
+        step.restoredPaths = [...new Set([...restored, ...doneNow.filter((path) => !unverified.has(path))])]
+      } else delete step.restoredPaths
       if (dir === 'rollback') {
         delete step.laterPaths
         const waiting = step.files.map((f) => f.path).filter((path) => outcome.get(path)?.later && !since.has(path))
