@@ -295,6 +295,9 @@ describe('a later step exchanges a file and a folder', () => {
     expect((await c.redo(one)).verified).toBe(false)
     expect(c.project(cwd)[0]!.partialDirection).toBe('redo')
     renameSync(join(cwd, 'page'), join(cwd, 'notes'))
+    // The folder is away, the file is not back yet.
+    await c.redo(one)
+    expect(c.project(cwd)[0]!.partialDirection).toBe('redo')
     renameSync(join(cwd, 'saved'), join(cwd, 'page'))
     await c.redo(one)
     expect([read(cwd, 'page'), read(cwd, 'notes/draft')]).toEqual(['new', 'mine'])
