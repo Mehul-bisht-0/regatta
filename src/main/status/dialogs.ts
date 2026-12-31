@@ -6,7 +6,7 @@
 // doubt it says nothing, and the patterns in patterns.ts decide as before.
 //
 // The rows are those of the released sources:
-//   Codex 0.180.0        codex-rs/tui/src/bottom_pane (approval_overlay.rs, request_user_input)
+//   Codex 0.180.0        codex-rs/tui/src/bottom_pane (approval_overlay.rs, request_user_input, mcp_server_elicitation.rs)
 //   Gemini CLI 0.74.1    packages/cli/src/ui/components/messages/ToolConfirmationMessage.tsx, AskUserDialog.tsx
 //   Qwen Code 0.32.0     the same file, and components/LoadingIndicator.tsx
 //   OpenCode 2.6.7       packages/tui/src/routes/session/permission.tsx and form.tsx
@@ -95,17 +95,27 @@ function qwenQueuedDialog(rows: string[]): string[] | null {
 }
 
 const CODEX_CONFIRM = /^\s*Press \S+ to confirm or \S+ to (?:cancel|go back)(?: or \S+ to open thread)?\s*$/
+const CODEX_SUBMIT = /^.{1,12} to submit(?: answer| all)?$/u
 const CODEX_TIP =
-  /^(?:option \d+\/\d+|tab to add notes|tab or esc to clear notes|.{1,12} to submit (?:answer|all)|←\/→ to navigate questions|.{1,20} change question|.{1,12} to interrupt)$/u
+  /^(?:option \d+\/\d+|tab to add notes|tab or esc to clear notes|←\/→ to navigate (?:questions|fields)|.{1,20} change (?:question|field)|.{1,12} to (?:interrupt|decline|cancel))$/u
 
-/** The key hints under the questions Codex asks. In a narrow pane they take several rows. */
+/** Codex can wrap the footer between hints or in the middle of one, e.g. after "f6 to". */
 function codexForm(rows: string[]): boolean {
   for (let i = rows.length - 1; i >= 0; i--) {
-    const tips = rows[i]!.trim().split(' | ')
-    if (!tips.every((tip) => CODEX_TIP.test(tip))) return false
-    if (tips.some((tip) => / to submit (?:answer|all)$/.test(tip))) return true
+    let line = rows[i]!.trim()
+    let tips = line.split(' | ')
+    if (i > 0 && (rows[i - 1]!.trimEnd().endsWith('|') || !tips.every(codexTip))) {
+      line = rows[--i]!.trim() + ' ' + line
+      tips = line.split(' | ')
+    }
+    if (!tips.every(codexTip)) return false
+    if (tips.some((tip) => CODEX_SUBMIT.test(tip))) return true
   }
   return false
+}
+
+function codexTip(tip: string): boolean {
+  return CODEX_SUBMIT.test(tip) || CODEX_TIP.test(tip)
 }
 
 /** The choices of an OpenCode permission and its key hints, on one row or, in a narrow pane, on two. */
