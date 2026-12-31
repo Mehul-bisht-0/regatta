@@ -68,6 +68,37 @@ const CODEX_FORM_TEXT = `  Question 2/2 (2 unanswered)
 
   enter to submit all | ⌃p / ⌃n change question | esc to interrupt`
 
+const CODEX_MCP_APPROVAL = `  Field 1/1
+  Allow this request?
+
+  › 1. Allow                   Run the tool and continue
+    2. Allow for this session  Run the tool and remember this choice for this session
+    3. Always allow            Run the tool and remember this choice for future tool calls
+    4. Cancel                  Cancel this tool call
+
+  enter to submit | esc to cancel`
+
+const CODEX_MCP_BOOLEAN = `  Field 1/1 (1 required unanswered)
+  Server: server-1 (environment env-b)
+
+  Allow this request?
+  Confirm
+  Approve the pending action.
+
+  › 1. True
+    2. False
+
+  enter to submit | f6 to decline | esc to cancel`
+
+const CODEX_MCP_TEXT = `  Field 1/1 (1 required unanswered)
+  Server: server-1
+
+  Enter a name
+
+  › Type your answer
+
+  ⌃x enter to submit | f6 to decline | esc to cancel`
+
 const CODEX_FORM_UNANSWERED = `  Submit with unanswered questions?
   2 unanswered questions
 
@@ -359,6 +390,13 @@ describe('open dialogs', () => {
   const open: Array<[AgentKind, string, string]> = [
     ['codex', 'a command', CODEX_COMMAND],
     ['codex', 'a command of another thread', CODEX_OTHER_THREAD],
+    ['codex', 'an MCP approval', CODEX_MCP_APPROVAL],
+    ['codex', 'an MCP boolean field', CODEX_MCP_BOOLEAN],
+    ['codex', 'an MCP text field with a key chord', CODEX_MCP_TEXT],
+    ['codex', 'a narrow MCP approval', CODEX_MCP_APPROVAL.replace('| esc', '|\n  esc')],
+    ['codex', 'a narrow MCP boolean field', CODEX_MCP_BOOLEAN.replace('f6 to decline', 'f6 to\n  decline')],
+    ['codex', 'a narrow MCP text field', CODEX_MCP_TEXT.replace('to submit', 'to\n  submit')],
+    ['codex', 'several MCP fields', 'enter to submit all | ←/→ to navigate fields | ⌃p / ⌃n change field | esc to cancel'],
     ['codex', 'a question form', CODEX_FORM],
     ['codex', 'a question form in a narrow pane', CODEX_FORM_NARROW],
     ['codex', 'a question form with notes', CODEX_FORM_NOTES],
@@ -406,6 +444,11 @@ describe('open dialogs', () => {
 })
 
 describe('answers about dialogs', () => {
+  it('keeps Codex working when the cancel hint appears without a submit hint', () => {
+    expect(read('codex', 'Working (3s • esc to cancel)')).toBe('working')
+    expect(read('codex', 'f6 to decline | esc to cancel')).not.toBe('waiting')
+  })
+
   const closed: Array<[AgentKind, string]> = [
     // The three screens of the last review.
     ['gemini', 'The prompt ended this way:\nApply this change?\n❯ Allow once\nYes, I applied it and verified the result.\n> '],
