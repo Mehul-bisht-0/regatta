@@ -107,7 +107,7 @@ function codexForm(rows: string[]): boolean {
   let cancel = false
   for (let i = rows.length - 1; i >= 0; i--) {
     let tips = rows[i]!.trim().split(' | ')
-    if (tips.length > 1 && CODEX_SUBMIT.test(tips[1]!) && tips.includes('esc to cancel')) tips = tips.slice(1)
+    if (tips.length > 1 && CODEX_SUBMIT.test(tips[1]!) && (cancel || tips.includes('esc to cancel'))) tips = tips.slice(1)
     if (!tips.every(codexTip)) return false
     cancel ||= tips.includes('esc to cancel')
     if (tips.some((tip) => / to submit (?:answer|all)$/.test(tip) || (cancel && CODEX_SUBMIT.test(tip)))) return true

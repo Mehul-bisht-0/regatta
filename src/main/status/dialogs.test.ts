@@ -398,6 +398,7 @@ describe('open dialogs', () => {
     ['codex', 'a narrow MCP text field', CODEX_MCP_TEXT.replace(' | f6', '\n  f6')],
     ['codex', 'several MCP fields', 'enter to submit all | ←/→ to navigate fields | ⌃p / ⌃n change field | esc to cancel'],
     ['codex', 'an MCP form with an error', CODEX_MCP_TEXT.replace('⌃x enter', 'Answer required fields before submitting. | enter')],
+    ['codex', 'a narrow MCP form with an error', CODEX_MCP_TEXT.replace('⌃x enter', 'Answer required fields before submitting. | enter').replace(' | esc', '\n  esc')],
     ['codex', 'an answer that ends with a bar', CODEX_FORM_TEXT.replace('Type your answer (optional)', 'ls |')],
     ['codex', 'a question form', CODEX_FORM],
     ['codex', 'a question form in a narrow pane', CODEX_FORM_NARROW],
