@@ -99,17 +99,18 @@ const CODEX_SUBMIT = /^.{1,12} to submit(?: answer| all)?$/u
 const CODEX_TIP =
   /^(?:option \d+\/\d+|tab to add notes|tab or esc to clear notes|←\/→ to navigate (?:questions|fields)|.{1,20} change (?:question|field)|.{1,12} to (?:interrupt|decline|cancel))$/u
 
-/** Codex can wrap the footer between hints or in the middle of one, e.g. after "f6 to". */
+/**
+ * The key hints under the questions Codex asks. In a narrow pane they take several rows, broken only between two
+ * hints. A form of an MCP server always ends with "esc to cancel", and a wrong answer puts its error before the hints.
+ */
 function codexForm(rows: string[]): boolean {
+  let cancel = false
   for (let i = rows.length - 1; i >= 0; i--) {
-    let line = rows[i]!.trim()
-    let tips = line.split(' | ')
-    if (i > 0 && (rows[i - 1]!.trimEnd().endsWith('|') || !tips.every(codexTip))) {
-      line = rows[--i]!.trim() + ' ' + line
-      tips = line.split(' | ')
-    }
+    let tips = rows[i]!.trim().split(' | ')
+    if (tips.length > 1 && CODEX_SUBMIT.test(tips[1]!) && tips.includes('esc to cancel')) tips = tips.slice(1)
     if (!tips.every(codexTip)) return false
-    if (tips.some((tip) => CODEX_SUBMIT.test(tip))) return true
+    cancel ||= tips.includes('esc to cancel')
+    if (tips.some((tip) => / to submit (?:answer|all)$/.test(tip) || (cancel && CODEX_SUBMIT.test(tip)))) return true
   }
   return false
 }

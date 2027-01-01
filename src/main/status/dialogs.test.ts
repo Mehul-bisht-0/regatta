@@ -393,10 +393,12 @@ describe('open dialogs', () => {
     ['codex', 'an MCP approval', CODEX_MCP_APPROVAL],
     ['codex', 'an MCP boolean field', CODEX_MCP_BOOLEAN],
     ['codex', 'an MCP text field with a key chord', CODEX_MCP_TEXT],
-    ['codex', 'a narrow MCP approval', CODEX_MCP_APPROVAL.replace('| esc', '|\n  esc')],
-    ['codex', 'a narrow MCP boolean field', CODEX_MCP_BOOLEAN.replace('f6 to decline', 'f6 to\n  decline')],
-    ['codex', 'a narrow MCP text field', CODEX_MCP_TEXT.replace('to submit', 'to\n  submit')],
+    ['codex', 'a narrow MCP approval', CODEX_MCP_APPROVAL.replace(' | esc', '\n  esc')],
+    ['codex', 'a narrow MCP boolean field', CODEX_MCP_BOOLEAN.replaceAll(' | ', '\n  ')],
+    ['codex', 'a narrow MCP text field', CODEX_MCP_TEXT.replace(' | f6', '\n  f6')],
     ['codex', 'several MCP fields', 'enter to submit all | ←/→ to navigate fields | ⌃p / ⌃n change field | esc to cancel'],
+    ['codex', 'an MCP form with an error', CODEX_MCP_TEXT.replace('⌃x enter', 'Answer required fields before submitting. | enter')],
+    ['codex', 'an answer that ends with a bar', CODEX_FORM_TEXT.replace('Type your answer (optional)', 'ls |')],
     ['codex', 'a question form', CODEX_FORM],
     ['codex', 'a question form in a narrow pane', CODEX_FORM_NARROW],
     ['codex', 'a question form with notes', CODEX_FORM_NOTES],
@@ -447,6 +449,7 @@ describe('answers about dialogs', () => {
   it('keeps Codex working when the cancel hint appears without a submit hint', () => {
     expect(read('codex', 'Working (3s • esc to cancel)')).toBe('working')
     expect(read('codex', 'f6 to decline | esc to cancel')).not.toBe('waiting')
+    expect(read('codex', 'Fill in the form and then\nPress enter to submit')).not.toBe('waiting')
   })
 
   const closed: Array<[AgentKind, string]> = [
