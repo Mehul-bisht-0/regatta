@@ -99,6 +99,10 @@ const CODEX_SUBMIT = /^.{1,12} to submit(?: answer| all)?$/u
 const CODEX_TIP =
   /^(?:option \d+\/\d+|tab to add notes|tab or esc to clear notes|←\/→ to navigate (?:questions|fields)|.{1,20} change (?:question|field)|.{1,12} to (?:interrupt|decline|cancel))$/u
 
+function codexTip(tip: string): boolean {
+  return CODEX_SUBMIT.test(tip) || CODEX_TIP.test(tip)
+}
+
 /**
  * The key hints under the questions Codex asks. In a narrow pane they take several rows, broken only between two
  * hints. A form of an MCP server always ends with "esc to cancel", and a wrong answer puts its error before the hints.
@@ -113,10 +117,6 @@ function codexForm(rows: string[]): boolean {
     if (tips.some((tip) => / to submit (?:answer|all)$/.test(tip) || (cancel && CODEX_SUBMIT.test(tip)))) return true
   }
   return false
-}
-
-function codexTip(tip: string): boolean {
-  return CODEX_SUBMIT.test(tip) || CODEX_TIP.test(tip)
 }
 
 /** The choices of an OpenCode permission and its key hints, on one row or, in a narrow pane, on two. */
